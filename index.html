@@ -387,9 +387,9 @@ function estimateComparisons(n) {
 
 // ── iTunes API ─────────────────────────────────────────────────────────────
 
-// Replace with your Cloudflare Worker URL once deployed, e.g.:
-// const ITUNES_BASE = 'https://itunes-proxy.yourname.workers.dev';
-const ITUNES_BASE = 'https://itunes.apple.com';
+// Cloudflare Worker proxy — routes around Apple's CORS redirect on newer albums.
+// Replace this URL with your own worker URL from workers.cloudflare.com.
+const ITUNES_BASE = 'https://yellow-sea-2a1d.libbygrobinson.workers.dev';
 
 async function searchAlbums(query) {
   const url = `${ITUNES_BASE}/search?term=${encodeURIComponent(query)}&entity=album&media=music&limit=24&country=US`;
@@ -465,27 +465,12 @@ class InteractiveMergeSort {
 // ── Recommended Albums ─────────────────────────────────────────────────────
 
 const RECOMMENDED = [
-  { artist: 'Noah Kahan',   album: 'The Great Divide', emoji: '🌲' },
-  { artist: 'Noah Kahan',   album: 'Stick Season',     emoji: '🍂' },
-  { artist: 'Taylor Swift', album: 'folklore',         emoji: '🌫️' },
-  { artist: 'Taylor Swift', album: 'evermore',         emoji: '🍁' },
-  { artist: 'boygenius',    album: 'the record',       emoji: '🎸' },
+  { artist: 'Noah Kahan',   album: 'The Great Divide', emoji: '🌲', collectionId: 1894998012 },
+  { artist: 'Noah Kahan',   album: 'Stick Season',     emoji: '🍂', collectionId: 1689825326 },
+  { artist: 'Taylor Swift', album: 'folklore',         emoji: '🌫️', collectionId: 1528111535 },
+  { artist: 'Taylor Swift', album: 'evermore',         emoji: '🍁', collectionId: 1547316125 },
+  { artist: 'boygenius',    album: 'the record',       emoji: '🎸', collectionId: 1666138312 },
 ];
-
-function normalize(s) {
-  return (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
-}
-
-function albumMatchScore(result, artist, album) {
-  const ra = normalize(result.artistName);
-  const rb = normalize(result.collectionName);
-  const ta = normalize(artist);
-  const tb = normalize(album);
-  let score = 0;
-  if (ra === ta || ra.includes(ta) || ta.includes(ra)) score += 2;
-  if (rb === tb || rb.includes(tb) || tb.includes(rb)) score += 2;
-  return score;
-}
 
 async function loadRecommended() {
   const container = document.getElementById('recommended-pills');
@@ -503,22 +488,22 @@ async function loadRecommended() {
     container.appendChild(pill);
   });
 
-  // Fetch artwork for each pill in the background
+  // Fetch artwork for each pill using the hardcoded collection ID
   RECOMMENDED.forEach(async (rec, idx) => {
     try {
-      const results = await searchAlbums(`${rec.artist} ${rec.album}`);
-      const best = results
-        .map(r => ({ r, score: albumMatchScore(r, rec.artist, rec.album) }))
-        .sort((a, b) => b.score - a.score)[0];
-      if (best && best.score >= 2 && best.r.artworkUrl100) {
+      const url = `${ITUNES_BASE}/lookup?id=${rec.collectionId}&country=US`;
+      const res = await fetch(url);
+      const data = await res.json();
+      const albumInfo = data.results && data.results[0];
+      if (albumInfo && albumInfo.artworkUrl100) {
         const pill = document.getElementById(`rec-pill-${idx}`);
         if (!pill) return;
         const placeholder = pill.querySelector('.rec-pill-img-placeholder');
         const img = document.createElement('img');
-        img.src = best.r.artworkUrl100;
+        img.src = albumInfo.artworkUrl100;
         img.alt = '';
         placeholder.replaceWith(img);
-        pill._cachedAlbum = best.r;
+        pill._cachedAlbum = albumInfo;
       }
     } catch (_) { /* artwork fetch failure is non-fatal */ }
   });
@@ -528,25 +513,24 @@ async function pickRecommended(rec, idx) {
   const pill = document.getElementById(`rec-pill-${idx}`);
   if (pill) pill.classList.add('loading');
 
-  // Use cached album if artwork already loaded it, otherwise search now
+  // Use cached album metadata if already loaded, otherwise do a quick lookup
   let album = pill && pill._cachedAlbum;
   if (!album) {
     try {
-      const results = await searchAlbums(`${rec.artist} ${rec.album}`);
-      const best = results
-        .map(r => ({ r, score: albumMatchScore(r, rec.artist, rec.album) }))
-        .sort((a, b) => b.score - a.score)[0];
-      album = best && best.score >= 2 ? best.r : results[0];
+      const url = `${ITUNES_BASE}/lookup?id=${rec.collectionId}&country=US`;
+      const res = await fetch(url);
+      const data = await res.json();
+      album = data.results && data.results[0];
     } catch (e) {
       if (pill) pill.classList.remove('loading');
-      searchStatus.textContent = 'Failed to load album. Try searching manually.';
+      searchStatus.textContent = 'Failed to load album. Check your connection and try again.';
       return;
     }
   }
 
   if (!album) {
     if (pill) pill.classList.remove('loading');
-    searchStatus.textContent = `Couldn't find "${rec.album}" on iTunes. Try searching manually.`;
+    searchStatus.textContent = `Couldn't load "${rec.album}". Try searching for it manually.`;
     return;
   }
 
