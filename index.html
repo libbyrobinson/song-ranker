@@ -387,8 +387,12 @@ function estimateComparisons(n) {
 
 // ── iTunes API ─────────────────────────────────────────────────────────────
 
+// Replace with your Cloudflare Worker URL once deployed, e.g.:
+// const ITUNES_BASE = 'https://itunes-proxy.yourname.workers.dev';
+const ITUNES_BASE = 'https://itunes.apple.com';
+
 async function searchAlbums(query) {
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&media=music&limit=24&country=US`;
+  const url = `${ITUNES_BASE}/search?term=${encodeURIComponent(query)}&entity=album&media=music&limit=24&country=US`;
   const res = await fetch(url);
   const data = await res.json();
   // Deduplicate by collectionId
@@ -401,7 +405,7 @@ async function searchAlbums(query) {
 }
 
 async function getAlbumTracks(collectionId) {
-  const url = `https://itunes.apple.com/lookup?id=${collectionId}&entity=song`;
+  const url = `${ITUNES_BASE}/lookup?id=${collectionId}&entity=song&country=US`;
   const res = await fetch(url);
   const data = await res.json();
   return data.results
