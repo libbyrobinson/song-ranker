@@ -1,0 +1,4 @@
+# Claude Code — worktrees are runtime artifacts managed by git internally
+.claude/worktrees/
+# Local-only Claude settings
+.claude/settings.local.json
