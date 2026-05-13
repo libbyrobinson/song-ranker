@@ -278,6 +278,46 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    /* ── Recents ── */
+    .recents { width: 100%; margin-top: 32px; }
+    .recents-list { display: flex; flex-direction: column; gap: 8px; }
+    .recent-item {
+      display: flex; align-items: center; gap: 12px;
+      background: var(--surface); border-radius: var(--radius);
+      padding: 12px 14px; border: 1px solid var(--border);
+    }
+    .recent-art {
+      width: 48px; height: 48px; border-radius: 8px;
+      object-fit: cover; flex-shrink: 0;
+    }
+    .recent-art-placeholder {
+      width: 48px; height: 48px; border-radius: 8px;
+      background: var(--surface2); flex-shrink: 0;
+    }
+    .recent-info { flex: 1; min-width: 0; }
+    .recent-title {
+      font-weight: 600; font-size: 0.88rem;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .recent-artist { font-size: 0.75rem; color: var(--muted); margin-top: 1px; }
+    .recent-status {
+      font-size: 0.72rem; color: var(--muted); margin-top: 4px;
+      display: flex; align-items: center; gap: 5px;
+    }
+    .recent-dot {
+      width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+    }
+    .recent-dot.live { background: var(--accent); }
+    .recent-dot.done { background: var(--blue); }
+    .recent-btns { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+    .recent-btns .btn { font-size: 0.75rem; padding: 7px 12px; }
+    .recent-remove-btn {
+      background: none; border: none; color: var(--muted); cursor: pointer;
+      font-size: 1.1rem; padding: 4px 6px; line-height: 1;
+      transition: color 0.15s; flex-shrink: 0;
+    }
+    .recent-remove-btn:hover { color: var(--text); }
+
     /* ── Recommended albums ── */
     .recommended {
       width: 100%; margin-top: 32px;
@@ -354,6 +394,10 @@
     <button class="btn" id="search-btn">Search</button>
   </div>
   <div id="search-status"></div>
+  <div class="recents" id="recents-section" style="display:none">
+    <div class="recommended-label">Recent</div>
+    <div class="recents-list" id="recents-list"></div>
+  </div>
   <div class="recommended" id="recommended-section">
     <div class="recommended-label">Try one of my favourites</div>
     <div class="recommended-pills" id="recommended-pills"></div>
@@ -449,6 +493,7 @@
   <div class="rankings" id="rankings-list"></div>
   <div class="results-actions">
     <button class="btn secondary" id="copy-btn">Copy to clipboard</button>
+    <button class="btn secondary" id="rerank-btn">Re-rank</button>
     <button class="btn secondary" id="restart-btn">Rank another album</button>
   </div>
 </div>
@@ -490,17 +535,18 @@ function estimateComparisons(n) {
   return Math.ceil(n * Math.log2(n)) - n + 1;
 }
 
+function escHtml(s) {
+  return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
 // ── iTunes API ─────────────────────────────────────────────────────────────
 
-// Cloudflare Worker proxy — routes around Apple's CORS redirect on newer albums.
-// Replace this URL with your own worker URL from workers.cloudflare.com.
 const ITUNES_BASE = 'https://yellow-sea-2a1d.libbygrobinson.workers.dev';
 
 async function searchAlbums(query) {
   const url = `${ITUNES_BASE}/search?term=${encodeURIComponent(query)}&entity=album&media=music&limit=24&country=US`;
   const res = await fetch(url);
   const data = await res.json();
-  // Deduplicate by collectionId
   const seen = new Set();
   return data.results.filter(a => {
     if (seen.has(a.collectionId)) return false;
@@ -518,22 +564,55 @@ async function getAlbumTracks(collectionId) {
     .sort((a, b) => (a.discNumber - b.discNumber) || (a.trackNumber - b.trackNumber));
 }
 
+// ── Storage ────────────────────────────────────────────────────────────────
+
+const STORAGE_KEY = 'song-ranker-v1';
+const MAX_SESSIONS = 8;
+
+function pickAlbumFields(album) {
+  const { collectionId, collectionName, artistName, artworkUrl100, releaseDate } = album;
+  return { collectionId, collectionName, artistName, artworkUrl100, releaseDate };
+}
+
+function pickTrackFields(t) {
+  const { trackName, trackCensoredName, trackNumber, discNumber, trackTimeMillis, artworkUrl100 } = t;
+  return { trackName, trackCensoredName, trackNumber, discNumber, trackTimeMillis, artworkUrl100 };
+}
+
+function loadSessions() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); }
+  catch (_) { return []; }
+}
+
+function saveSession(session) {
+  try {
+    let sessions = loadSessions();
+    const idx = sessions.findIndex(s => s.id === session.id);
+    if (idx >= 0) sessions.splice(idx, 1);
+    sessions.unshift({ ...session, savedAt: Date.now() });
+    if (sessions.length > MAX_SESSIONS) sessions = sessions.slice(0, MAX_SESSIONS);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+  } catch (_) { /* storage full or unavailable */ }
+}
+
 // ── Interactive Merge Sort ─────────────────────────────────────────────────
 
 let sorter = null;
 
 class InteractiveMergeSort {
-  constructor(items) {
-    this.items = items;
+  constructor(items, replayDecisions = []) {
+    this.items    = items;
+    this.decisions = [];
     this.comparisonsDone = 0;
     this._resolver = null;
+    this._replay  = [...replayDecisions];
     this._promise = this._sort([...items]).then(sorted => { this.sorted = sorted; });
   }
 
   async _sort(arr) {
     if (arr.length <= 1) return arr;
-    const mid = Math.floor(arr.length / 2);
-    const left = await this._sort(arr.slice(0, mid));
+    const mid   = Math.floor(arr.length / 2);
+    const left  = await this._sort(arr.slice(0, mid));
     const right = await this._sort(arr.slice(mid));
     return this._merge(left, right);
   }
@@ -545,21 +624,25 @@ class InteractiveMergeSort {
       const winner = await this._askUser(left[i], right[j]);
       this.comparisonsDone++;
       if (winner === 'a') result.push(left[i++]);
-      else               result.push(right[j++]);
+      else                result.push(right[j++]);
     }
     return result.concat(left.slice(i)).concat(right.slice(j));
   }
 
   _askUser(a, b) {
+    if (this._replay.length > 0) {
+      return Promise.resolve(this._replay.shift());
+    }
     this.current = { a, b };
     return new Promise(resolve => { this._resolver = resolve; });
   }
 
-  choose(side) {  // 'a' or 'b'
+  choose(side) {
     if (this._resolver) {
-      const resolve = this._resolver;
+      this.decisions.push(side);
+      const resolve  = this._resolver;
       this._resolver = null;
-      this.current = null;
+      this.current   = null;
       resolve(side);
     }
   }
@@ -593,11 +676,10 @@ async function loadRecommended() {
     container.appendChild(pill);
   });
 
-  // Fetch artwork for each pill using the hardcoded collection ID
   RECOMMENDED.forEach(async (rec, idx) => {
     try {
-      const url = `${ITUNES_BASE}/lookup?id=${rec.collectionId}&country=US`;
-      const res = await fetch(url);
+      const url  = `${ITUNES_BASE}/lookup?id=${rec.collectionId}&country=US`;
+      const res  = await fetch(url);
       const data = await res.json();
       const albumInfo = data.results && data.results[0];
       if (albumInfo && albumInfo.artworkUrl100) {
@@ -610,7 +692,7 @@ async function loadRecommended() {
         placeholder.replaceWith(img);
         pill._cachedAlbum = albumInfo;
       }
-    } catch (_) { /* artwork fetch failure is non-fatal */ }
+    } catch (_) {}
   });
 }
 
@@ -618,12 +700,11 @@ async function pickRecommended(rec, idx) {
   const pill = document.getElementById(`rec-pill-${idx}`);
   if (pill) pill.classList.add('loading');
 
-  // Use cached album metadata if already loaded, otherwise do a quick lookup
   let album = pill && pill._cachedAlbum;
   if (!album) {
     try {
-      const url = `${ITUNES_BASE}/lookup?id=${rec.collectionId}&country=US`;
-      const res = await fetch(url);
+      const url  = `${ITUNES_BASE}/lookup?id=${rec.collectionId}&country=US`;
+      const res  = await fetch(url);
       const data = await res.json();
       album = data.results && data.results[0];
     } catch (e) {
@@ -645,10 +726,10 @@ async function pickRecommended(rec, idx) {
 
 // ── Search Screen Logic ────────────────────────────────────────────────────
 
-const searchInput = document.getElementById('search-input');
-const searchBtn   = document.getElementById('search-btn');
+const searchInput  = document.getElementById('search-input');
+const searchBtn    = document.getElementById('search-btn');
 const searchStatus = document.getElementById('search-status');
-const albumGrid   = document.getElementById('album-grid');
+const albumGrid    = document.getElementById('album-grid');
 
 async function doSearch() {
   const q = searchInput.value.trim();
@@ -666,7 +747,7 @@ async function doSearch() {
       const card = document.createElement('div');
       card.className = 'album-card';
       const year = album.releaseDate ? new Date(album.releaseDate).getFullYear() : '';
-      const art = (album.artworkUrl100 || '').replace('100x100', '300x300');
+      const art  = (album.artworkUrl100 || '').replace('100x100', '300x300');
       card.innerHTML = `
         <img src="${art}" alt="" loading="lazy" />
         <div class="album-card-info">
@@ -687,28 +768,151 @@ searchBtn.addEventListener('click', doSearch);
 searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
 
 loadRecommended();
+showRecents();
 
-function escHtml(s) {
-  return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+// ── Recents ────────────────────────────────────────────────────────────────
+
+function showRecents() {
+  const sessions = loadSessions();
+  const section  = document.getElementById('recents-section');
+  const list     = document.getElementById('recents-list');
+
+  if (!sessions.length) { section.style.display = 'none'; return; }
+
+  section.style.display = '';
+  list.innerHTML = '';
+
+  sessions.forEach(session => {
+    const album = session.album;
+    const art   = album.artworkUrl100 || '';
+    let statusHtml, btnsHtml;
+
+    if (session.state === 'keeper') {
+      const done  = session.keeperIndex || 0;
+      const total = (session.allTracks || []).length;
+      statusHtml = `<span class="recent-dot live"></span>Picking favourites · ${done} of ${total} tracks`;
+      btnsHtml   = `
+        <button class="btn recent-resume-btn" data-id="${session.id}">Resume</button>
+        <button class="btn secondary recent-rerank-btn" data-id="${session.id}">Start over</button>`;
+    } else if (session.state === 'ranking') {
+      const done  = (session.decisions || []).length;
+      const est   = estimateComparisons((session.rankTracks || []).length);
+      statusHtml = `<span class="recent-dot live"></span>Ranking · ${done} of ~${est} comparisons`;
+      btnsHtml   = `
+        <button class="btn recent-resume-btn" data-id="${session.id}">Resume</button>
+        <button class="btn secondary recent-rerank-btn" data-id="${session.id}">Start over</button>`;
+    } else {
+      const n    = (session.ranked || []).length;
+      statusHtml = `<span class="recent-dot done"></span>Ranked ${n} song${n !== 1 ? 's' : ''}`;
+      btnsHtml   = `
+        <button class="btn secondary recent-view-btn" data-id="${session.id}">View</button>
+        <button class="btn secondary recent-rerank-btn" data-id="${session.id}">Re-rank</button>`;
+    }
+
+    const item = document.createElement('div');
+    item.className = 'recent-item';
+    item.innerHTML = `
+      ${art ? `<img class="recent-art" src="${art}" alt="" />` : '<div class="recent-art-placeholder"></div>'}
+      <div class="recent-info">
+        <div class="recent-title">${escHtml(album.collectionName)}</div>
+        <div class="recent-artist">${escHtml(album.artistName)}</div>
+        <div class="recent-status">${statusHtml}</div>
+      </div>
+      <div class="recent-btns">
+        ${btnsHtml}
+        <button class="recent-remove-btn" data-id="${session.id}" title="Remove">✕</button>
+      </div>`;
+    list.appendChild(item);
+  });
+
+  list.querySelectorAll('.recent-resume-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const s = loadSessions().find(x => x.id === btn.dataset.id);
+      if (s) resumeSession(s);
+    });
+  });
+  list.querySelectorAll('.recent-view-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const s = loadSessions().find(x => x.id === btn.dataset.id);
+      if (s) loadAndShowResults(s);
+    });
+  });
+  list.querySelectorAll('.recent-rerank-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const s = loadSessions().find(x => x.id === btn.dataset.id);
+      if (s) loadAndRerank(s);
+    });
+  });
+  list.querySelectorAll('.recent-remove-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      try {
+        const sessions = loadSessions().filter(s => s.id !== btn.dataset.id);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      } catch (_) {}
+      showRecents();
+    });
+  });
 }
 
-// ── Album Selected → Load Tracks → Start Sort ─────────────────────────────
+function resumeSession(session) {
+  currentAlbum     = session.album;
+  albumArtUrl      = session.albumArtUrl;
+  currentSessionId = session.id;
+  allTracks        = session.allTracks || [];
+  rankDecisionsBase = [];
 
-let currentAlbum = null;
-let albumArtUrl  = '';
-let totalEstimate = 0;
+  if (session.state === 'keeper') {
+    keeperIndex = session.keeperIndex || 0;
+    keptTracks  = session.keptTracks  || [];
+    document.getElementById('keepers-not-enough').style.display = 'none';
+    show('screen-keepers');
+    renderKeeper();
+  } else if (session.state === 'ranking') {
+    keeperIndex = 0;
+    keptTracks  = [];
+    startRanking(session.rankTracks || [], session.decisions || []);
+  } else {
+    loadAndShowResults(session);
+  }
+}
+
+function loadAndShowResults(session) {
+  currentAlbum     = session.album;
+  albumArtUrl      = session.albumArtUrl;
+  currentSessionId = session.id;
+  allTracks        = session.allTracks || [];
+  renderResults(session.ranked || [], false);
+}
+
+function loadAndRerank(session) {
+  currentAlbum     = session.album;
+  albumArtUrl      = session.albumArtUrl;
+  currentSessionId = session.id;
+  allTracks        = session.allTracks || [];
+  keeperIndex = 0; keptTracks = []; rankDecisionsBase = []; sorter = null;
+  showModeScreen(allTracks);
+}
+
+// ── Album Selected → Load Tracks → Show Mode ──────────────────────────────
+
+let currentAlbum     = null;
+let albumArtUrl      = '';
+let totalEstimate    = 0;
+let currentSessionId = null;
+let rankDecisionsBase = [];
 
 async function selectAlbum(album) {
   searchStatus.innerHTML = '<div class="loading-spinner"></div>';
-  albumGrid.innerHTML = '';
+  albumGrid.innerHTML    = '';
   try {
     const tracks = await getAlbumTracks(album.collectionId);
     if (tracks.length < 2) {
       searchStatus.textContent = 'This album doesn\'t have enough tracks.';
       return;
     }
-    currentAlbum = album;
-    albumArtUrl  = (album.artworkUrl100 || '').replace('100x100bb', '600x600bb').replace('100x100', '600x600');
+    currentAlbum     = album;
+    albumArtUrl      = (album.artworkUrl100 || '').replace('100x100bb','600x600bb').replace('100x100','600x600');
+    currentSessionId = String(album.collectionId);
     showModeScreen(tracks);
   } catch (e) {
     searchStatus.textContent = 'Failed to load tracks. Try again.';
@@ -721,19 +925,16 @@ let allTracks = [];
 
 function showModeScreen(tracks) {
   allTracks = tracks;
-  const n = tracks.length;
 
-  document.getElementById('mode-album-title').textContent = currentAlbum.collectionName;
+  document.getElementById('mode-album-title').textContent  = currentAlbum.collectionName;
   document.getElementById('mode-album-artist').textContent = currentAlbum.artistName;
-  document.getElementById('mode-all-btn').textContent = `Rank all ${n} songs`;
+  document.getElementById('mode-all-btn').textContent      = `Rank all ${tracks.length} songs`;
 
   const wrap = document.getElementById('mode-art-wrap');
   wrap.innerHTML = '';
   if (albumArtUrl) {
     const img = document.createElement('img');
-    img.className = 'mode-art';
-    img.src = albumArtUrl;
-    img.alt = '';
+    img.className = 'mode-art'; img.src = albumArtUrl; img.alt = '';
     wrap.appendChild(img);
   } else {
     const ph = document.createElement('div');
@@ -744,12 +945,8 @@ function showModeScreen(tracks) {
   show('screen-mode');
 }
 
-document.getElementById('mode-all-btn').addEventListener('click', () => {
-  startRanking(allTracks);
-});
-document.getElementById('mode-pick-btn').addEventListener('click', () => {
-  startKeeperPass(allTracks);
-});
+document.getElementById('mode-all-btn').addEventListener('click',  () => startRanking(allTracks));
+document.getElementById('mode-pick-btn').addEventListener('click', () => startKeeperPass(allTracks));
 document.getElementById('mode-back-btn').addEventListener('click', resetToSearch);
 
 // ── Keepers Pass Logic ─────────────────────────────────────────────────────
@@ -757,9 +954,14 @@ document.getElementById('mode-back-btn').addEventListener('click', resetToSearch
 let keeperIndex = 0;
 let keptTracks  = [];
 
-function startKeeperPass(tracks) {
+function startKeeperPass() {
   keeperIndex = 0;
   keptTracks  = [];
+  saveSession({
+    id: currentSessionId, album: pickAlbumFields(currentAlbum), albumArtUrl,
+    state: 'keeper', allTracks: allTracks.map(pickTrackFields),
+    keeperIndex: 0, keptTracks: [],
+  });
   document.getElementById('keepers-not-enough').style.display = 'none';
   show('screen-keepers');
   renderKeeper();
@@ -790,8 +992,7 @@ function renderKeeper() {
     track.trackName || track.trackCensoredName || '';
   document.getElementById('keeper-dur').textContent = fmtDuration(track.trackTimeMillis);
 
-  const card = document.getElementById('keeper-card');
-  card.className = 'keeper-card';
+  document.getElementById('keeper-card').className = 'keeper-card';
 }
 
 function keeperChoose(keep) {
@@ -799,8 +1000,13 @@ function keeperChoose(keep) {
   if (keep) keptTracks.push(allTracks[keeperIndex]);
   keeperIndex++;
 
-  const card = document.getElementById('keeper-card');
-  card.classList.add(keep ? 'anim-keep' : 'anim-skip');
+  saveSession({
+    id: currentSessionId, album: pickAlbumFields(currentAlbum), albumArtUrl,
+    state: 'keeper', allTracks: allTracks.map(pickTrackFields),
+    keeperIndex, keptTracks: keptTracks.map(pickTrackFields),
+  });
+
+  document.getElementById('keeper-card').classList.add(keep ? 'anim-keep' : 'anim-skip');
   setTimeout(renderKeeper, 260);
 }
 
@@ -808,7 +1014,6 @@ document.getElementById('keeper-keep-btn').addEventListener('click', () => keepe
 document.getElementById('keeper-skip-btn').addEventListener('click', () => keeperChoose(false));
 document.getElementById('keepers-back-btn').addEventListener('click', resetToSearch);
 
-// Keyboard for keepers
 document.addEventListener('keydown', e => {
   if (document.getElementById('screen-keepers').classList.contains('active')) {
     if (e.key === 'ArrowLeft')  keeperChoose(false);
@@ -816,7 +1021,6 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// Swipe for keepers
 let keeperTouchX = 0;
 document.getElementById('keeper-card').addEventListener('touchstart', e => {
   keeperTouchX = e.touches[0].clientX;
@@ -828,43 +1032,36 @@ document.getElementById('keeper-card').addEventListener('touchend', e => {
 
 // ── Compare Screen Logic ───────────────────────────────────────────────────
 
-function startRanking(tracks) {
-  totalEstimate = estimateComparisons(tracks.length);
-  sorter = new InteractiveMergeSort(tracks);
+function startRanking(tracks, replayDecisions = []) {
+  rankDecisionsBase = replayDecisions;
+  totalEstimate     = estimateComparisons(tracks.length);
+  sorter            = new InteractiveMergeSort(tracks, replayDecisions);
+
+  saveSession({
+    id: currentSessionId, album: pickAlbumFields(currentAlbum), albumArtUrl,
+    state: 'ranking', allTracks: allTracks.map(pickTrackFields),
+    rankTracks: tracks.map(pickTrackFields), decisions: replayDecisions,
+  });
 
   document.getElementById('compare-album-name').textContent =
     `${currentAlbum.collectionName} · ${currentAlbum.artistName}`;
 
   show('screen-compare');
   renderNextComparison();
-
-  // Advance the sort after a brief tick (so the first comparison becomes available)
 }
 
 function renderNextComparison() {
-  // Give the async sort a moment to surface the first comparison
   requestAnimationFrame(() => {
-    if (sorter.isDone()) {
-      showResults(sorter.sorted);
-      return;
-    }
-    if (!sorter.current) {
-      // Comparison not yet ready — poll briefly
-      setTimeout(renderNextComparison, 10);
-      return;
-    }
+    if (sorter.isDone()) { showResults(sorter.sorted); return; }
+    if (!sorter.current) { setTimeout(renderNextComparison, 10); return; }
 
-    const { a, b } = sorter.current;
     const pct = Math.min(100, Math.round((sorter.comparisonsDone / Math.max(totalEstimate, 1)) * 100));
-
-    document.getElementById('progress-bar').style.width = pct + '%';
+    document.getElementById('progress-bar').style.width   = pct + '%';
     document.getElementById('progress-text').textContent =
       `${sorter.comparisonsDone} / ~${totalEstimate} comparisons`;
 
-    populateCard('a', a);
-    populateCard('b', b);
-
-    // Reset animation classes
+    populateCard('a', sorter.current.a);
+    populateCard('b', sorter.current.b);
     document.getElementById('card-a').className = 'song-card left';
     document.getElementById('card-b').className = 'song-card right';
   });
@@ -873,38 +1070,37 @@ function renderNextComparison() {
 function populateCard(side, track) {
   const art = (track.artworkUrl100 || albumArtUrl || '').replace('100x100bb','600x600bb').replace('100x100','300x300');
   document.getElementById(`bg-${side}`).style.backgroundImage = art ? `url(${art})` : '';
-  document.getElementById(`track-num-${side}`).textContent =
-    track.trackNumber ? `Track ${track.trackNumber}` : '';
-  document.getElementById(`title-${side}`).textContent = track.trackName || track.trackCensoredName || '';
-  document.getElementById(`dur-${side}`).textContent = fmtDuration(track.trackTimeMillis);
+  document.getElementById(`track-num-${side}`).textContent    = track.trackNumber ? `Track ${track.trackNumber}` : '';
+  document.getElementById(`title-${side}`).textContent        = track.trackName || track.trackCensoredName || '';
+  document.getElementById(`dur-${side}`).textContent          = fmtDuration(track.trackTimeMillis);
 }
 
 function choose(side) {
   if (!sorter || sorter.isDone() || !sorter.current) return;
 
-  const winner = document.getElementById(side === 'a' ? 'card-a' : 'card-b');
-  const loser  = document.getElementById(side === 'a' ? 'card-b' : 'card-a');
-  const winAnim = side === 'a' ? 'choosing-left' : 'choosing-right';
-
-  winner.classList.add(winAnim);
-  loser.classList.add('losing');
+  const winEl   = document.getElementById(side === 'a' ? 'card-a' : 'card-b');
+  const loseEl  = document.getElementById(side === 'a' ? 'card-b' : 'card-a');
+  winEl.classList.add(side === 'a' ? 'choosing-left' : 'choosing-right');
+  loseEl.classList.add('losing');
 
   sorter.choose(side);
 
+  saveSession({
+    id: currentSessionId, album: pickAlbumFields(currentAlbum), albumArtUrl,
+    state: 'ranking', allTracks: allTracks.map(pickTrackFields),
+    rankTracks: sorter.items.map(pickTrackFields),
+    decisions: [...rankDecisionsBase, ...sorter.decisions],
+  });
+
   setTimeout(() => {
-    if (sorter.isDone()) {
-      showResults(sorter.sorted);
-    } else {
-      renderNextComparison();
-    }
+    if (sorter.isDone()) showResults(sorter.sorted);
+    else renderNextComparison();
   }, 320);
 }
 
-// Click handlers
 document.getElementById('card-a').addEventListener('click', () => choose('a'));
 document.getElementById('card-b').addEventListener('click', () => choose('b'));
 
-// Keyboard
 document.addEventListener('keydown', e => {
   if (document.getElementById('screen-compare').classList.contains('active')) {
     if (e.key === 'ArrowLeft')  choose('a');
@@ -912,11 +1108,10 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// Touch / swipe
 let touchStartX = 0;
-const cardsRow = document.querySelector('.cards-row');
+const cardsRow  = document.querySelector('.cards-row');
 cardsRow.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; }, { passive: true });
-cardsRow.addEventListener('touchend', e => {
+cardsRow.addEventListener('touchend',   e => {
   const dx = e.changedTouches[0].clientX - touchStartX;
   if (Math.abs(dx) > 40) choose(dx > 0 ? 'a' : 'b');
 }, { passive: true });
@@ -924,23 +1119,32 @@ cardsRow.addEventListener('touchend', e => {
 // ── Results Screen ─────────────────────────────────────────────────────────
 
 function showResults(ranked) {
+  saveSession({
+    id: currentSessionId, album: pickAlbumFields(currentAlbum), albumArtUrl,
+    state: 'done', allTracks: allTracks.map(pickTrackFields),
+    ranked: ranked.map(pickTrackFields),
+  });
+  renderResults(ranked, true);
+}
+
+function renderResults(ranked, showRerank) {
   document.getElementById('results-album-name').textContent =
     `${currentAlbum.collectionName} · ${currentAlbum.artistName}`;
+  document.getElementById('rerank-btn').style.display = showRerank ? '' : 'none';
 
-  const list = document.getElementById('rankings-list');
+  const list   = document.getElementById('rankings-list');
   list.innerHTML = '';
-
   const medals = ['🥇', '🥈', '🥉'];
-  const art = (currentAlbum.artworkUrl100 || '').replace('100x100bb','100x100bb');
+  const art    = currentAlbum.artworkUrl100 || '';
 
   ranked.forEach((track, i) => {
-    const n = i + 1;
-    const medalClass = n === 1 ? 'gold' : n === 2 ? 'silver' : n === 3 ? 'bronze' : 'plain';
+    const n           = i + 1;
+    const medalClass  = n === 1 ? 'gold' : n === 2 ? 'silver' : n === 3 ? 'bronze' : 'plain';
     const rankDisplay = n <= 3 ? medals[i] : `#${n}`;
-    const trackArt = (track.artworkUrl100 || art || '').replace('100x100bb','100x100bb');
-    const item = document.createElement('div');
-    item.className = 'rank-item';
-    item.innerHTML = `
+    const trackArt    = track.artworkUrl100 || art;
+    const item        = document.createElement('div');
+    item.className    = 'rank-item';
+    item.innerHTML    = `
       <div class="rank-num ${medalClass}">${rankDisplay}</div>
       ${trackArt ? `<img class="rank-art" src="${trackArt}" alt="" />` : ''}
       <div class="rank-info">
@@ -953,13 +1157,9 @@ function showResults(ranked) {
   show('screen-results');
 }
 
-// Copy to clipboard
 document.getElementById('copy-btn').addEventListener('click', () => {
-  const list = document.getElementById('rankings-list');
-  const lines = Array.from(list.querySelectorAll('.rank-item')).map((el, i) => {
-    const title = el.querySelector('.rank-title').textContent;
-    return `${i + 1}. ${title}`;
-  });
+  const lines = Array.from(document.getElementById('rankings-list').querySelectorAll('.rank-item'))
+    .map((el, i) => `${i + 1}. ${el.querySelector('.rank-title').textContent}`);
   const header = `${currentAlbum.collectionName} – ${currentAlbum.artistName}\n`;
   navigator.clipboard.writeText(header + lines.join('\n')).then(() => {
     const toast = document.getElementById('toast');
@@ -968,16 +1168,28 @@ document.getElementById('copy-btn').addEventListener('click', () => {
   });
 });
 
+document.getElementById('rerank-btn').addEventListener('click', () => {
+  keeperIndex = 0; keptTracks = []; rankDecisionsBase = []; sorter = null;
+  showModeScreen(allTracks);
+});
+
+// ── Reset ──────────────────────────────────────────────────────────────────
+
 function resetToSearch() {
-  sorter       = null;
-  currentAlbum = null;
-  allTracks    = [];
-  keeperIndex  = 0;
-  keptTracks   = [];
-  albumGrid.innerHTML = '';
+  sorter            = null;
+  currentAlbum      = null;
+  albumArtUrl       = '';
+  currentSessionId  = null;
+  allTracks         = [];
+  keeperIndex       = 0;
+  keptTracks        = [];
+  rankDecisionsBase = [];
+  albumGrid.innerHTML      = '';
   searchStatus.textContent = '';
-  searchInput.value = '';
+  searchInput.value        = '';
   document.getElementById('recommended-section').style.display = '';
+  document.querySelectorAll('.rec-pill').forEach(p => p.classList.remove('loading'));
+  showRecents();
   show('screen-search');
 }
 
