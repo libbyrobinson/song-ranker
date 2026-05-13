@@ -85,6 +85,66 @@
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .album-card-year { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
 
+    /* ── Mode screen ── */
+    .mode-art {
+      width: 130px; height: 130px; border-radius: var(--radius);
+      object-fit: cover; margin-bottom: 16px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+    .mode-art-placeholder {
+      width: 130px; height: 130px; border-radius: var(--radius);
+      background: var(--surface2); margin-bottom: 16px;
+    }
+    .mode-info { text-align: center; margin-bottom: 36px; }
+    .mode-album-title { font-size: 1.25rem; font-weight: 800; line-height: 1.3; }
+    .mode-album-artist { color: var(--muted); margin-top: 4px; font-size: 0.9rem; }
+    .mode-options { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 360px; }
+    .mode-or { text-align: center; color: var(--muted); font-size: 0.85rem; }
+    .mode-pick-btn {
+      display: flex; flex-direction: column; align-items: flex-start;
+      gap: 4px; text-align: left;
+    }
+    .mode-pick-btn small { font-size: 0.78rem; opacity: 0.65; font-weight: 400; }
+
+    /* ── Keepers screen ── */
+    .keepers-header {
+      width: 100%; text-align: center; margin-bottom: 24px;
+    }
+    .keepers-prompt {
+      font-size: 1.1rem; font-weight: 600; margin-bottom: 12px;
+    }
+    .keeper-card {
+      width: 100%; max-width: 420px;
+      border-radius: var(--radius); overflow: hidden;
+      position: relative; min-height: 260px;
+      background: var(--surface);
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    .keeper-card.anim-keep {
+      animation: keeperKeep 0.28s ease forwards;
+    }
+    .keeper-card.anim-skip {
+      animation: keeperSkip 0.28s ease forwards;
+    }
+    @keyframes keeperKeep {
+      to { transform: translateX(70px) scale(1.03); opacity: 0; }
+    }
+    @keyframes keeperSkip {
+      to { transform: translateX(-70px) scale(0.97); opacity: 0; }
+    }
+    .keeper-actions {
+      display: flex; gap: 12px; margin-top: 20px;
+      width: 100%; max-width: 420px;
+    }
+    .keeper-actions .btn { flex: 1; font-size: 0.95rem; }
+    .keeper-hint {
+      margin-top: 14px; font-size: 0.82rem; color: var(--muted); text-align: center;
+    }
+    .keepers-not-enough {
+      margin-top: 16px; color: var(--muted); font-size: 0.88rem;
+      text-align: center; display: none;
+    }
+
     /* ── Compare screen ── */
     .compare-header {
       width: 100%; text-align: center; margin-bottom: 24px;
@@ -301,10 +361,55 @@
   <div id="album-grid" class="album-grid"></div>
 </div>
 
+<!-- ── Mode Screen ── -->
+<div id="screen-mode" class="screen">
+  <div id="mode-art-wrap"></div>
+  <div class="mode-info">
+    <div class="mode-album-title" id="mode-album-title"></div>
+    <div class="mode-album-artist" id="mode-album-artist"></div>
+  </div>
+  <div class="mode-options">
+    <button class="btn" id="mode-all-btn"></button>
+    <div class="mode-or">or</div>
+    <button class="btn secondary mode-pick-btn" id="mode-pick-btn">
+      Pick favourites first
+      <small>Go through each track and choose which ones to rank</small>
+    </button>
+    <button class="btn secondary" id="mode-back-btn" style="font-size:0.8rem;padding:8px 16px;margin-top:4px;">← Start over</button>
+  </div>
+</div>
+
+<!-- ── Keepers Screen ── -->
+<div id="screen-keepers" class="screen">
+  <div class="keepers-header">
+    <div class="keepers-prompt">Is this one of your favourites?</div>
+    <div class="progress-wrap" style="max-width:300px;">
+      <div class="progress-bar" id="keepers-progress-bar" style="width:0%"></div>
+    </div>
+    <div class="progress-text" id="keepers-progress-text"></div>
+  </div>
+  <div class="keeper-card" id="keeper-card">
+    <div class="card-bg" id="keeper-bg"></div>
+    <div class="card-content">
+      <div class="card-track-num" id="keeper-track-num"></div>
+      <div class="card-title" id="keeper-title"></div>
+      <div class="card-duration" id="keeper-dur"></div>
+    </div>
+  </div>
+  <div class="keeper-actions">
+    <button class="btn secondary" id="keeper-skip-btn">Skip</button>
+    <button class="btn" id="keeper-keep-btn">♥ Keep</button>
+  </div>
+  <p class="keeper-hint"><kbd>←</kbd> Skip &nbsp;·&nbsp; <kbd>→</kbd> Keep &nbsp;·&nbsp; swipe on mobile</p>
+  <p class="keepers-not-enough" id="keepers-not-enough">Pick at least 2 songs to rank.</p>
+  <button class="btn secondary" id="keepers-back-btn" style="font-size:0.8rem;padding:8px 16px;margin-top:20px;">← Start over</button>
+</div>
+
 <!-- ── Compare Screen ── -->
 <div id="screen-compare" class="screen">
   <div class="compare-header">
     <div class="compare-album-name" id="compare-album-name"></div>
+    <button class="btn secondary" id="compare-reset-btn" style="font-size:0.8rem;padding:8px 16px;margin-bottom:12px;">← Start over</button>
     <div class="progress-wrap">
       <div class="progress-bar" id="progress-bar" style="width:0%"></div>
     </div>
@@ -604,11 +709,122 @@ async function selectAlbum(album) {
     }
     currentAlbum = album;
     albumArtUrl  = (album.artworkUrl100 || '').replace('100x100bb', '600x600bb').replace('100x100', '600x600');
-    startRanking(tracks);
+    showModeScreen(tracks);
   } catch (e) {
     searchStatus.textContent = 'Failed to load tracks. Try again.';
   }
 }
+
+// ── Mode Screen Logic ──────────────────────────────────────────────────────
+
+let allTracks = [];
+
+function showModeScreen(tracks) {
+  allTracks = tracks;
+  const n = tracks.length;
+
+  document.getElementById('mode-album-title').textContent = currentAlbum.collectionName;
+  document.getElementById('mode-album-artist').textContent = currentAlbum.artistName;
+  document.getElementById('mode-all-btn').textContent = `Rank all ${n} songs`;
+
+  const wrap = document.getElementById('mode-art-wrap');
+  wrap.innerHTML = '';
+  if (albumArtUrl) {
+    const img = document.createElement('img');
+    img.className = 'mode-art';
+    img.src = albumArtUrl;
+    img.alt = '';
+    wrap.appendChild(img);
+  } else {
+    const ph = document.createElement('div');
+    ph.className = 'mode-art-placeholder';
+    wrap.appendChild(ph);
+  }
+
+  show('screen-mode');
+}
+
+document.getElementById('mode-all-btn').addEventListener('click', () => {
+  startRanking(allTracks);
+});
+document.getElementById('mode-pick-btn').addEventListener('click', () => {
+  startKeeperPass(allTracks);
+});
+document.getElementById('mode-back-btn').addEventListener('click', resetToSearch);
+
+// ── Keepers Pass Logic ─────────────────────────────────────────────────────
+
+let keeperIndex = 0;
+let keptTracks  = [];
+
+function startKeeperPass(tracks) {
+  keeperIndex = 0;
+  keptTracks  = [];
+  document.getElementById('keepers-not-enough').style.display = 'none';
+  show('screen-keepers');
+  renderKeeper();
+}
+
+function renderKeeper() {
+  if (keeperIndex >= allTracks.length) {
+    if (keptTracks.length < 2) {
+      document.getElementById('keepers-not-enough').style.display = 'block';
+      return;
+    }
+    startRanking(keptTracks);
+    return;
+  }
+
+  const track = allTracks[keeperIndex];
+  const pct   = Math.round((keeperIndex / allTracks.length) * 100);
+
+  document.getElementById('keepers-progress-bar').style.width = pct + '%';
+  document.getElementById('keepers-progress-text').textContent =
+    `${keeperIndex + 1} of ${allTracks.length}`;
+
+  const art = (track.artworkUrl100 || albumArtUrl || '').replace('100x100bb','600x600bb').replace('100x100','300x300');
+  document.getElementById('keeper-bg').style.backgroundImage = art ? `url(${art})` : '';
+  document.getElementById('keeper-track-num').textContent =
+    track.trackNumber ? `Track ${track.trackNumber}` : '';
+  document.getElementById('keeper-title').textContent =
+    track.trackName || track.trackCensoredName || '';
+  document.getElementById('keeper-dur').textContent = fmtDuration(track.trackTimeMillis);
+
+  const card = document.getElementById('keeper-card');
+  card.className = 'keeper-card';
+}
+
+function keeperChoose(keep) {
+  if (keeperIndex >= allTracks.length) return;
+  if (keep) keptTracks.push(allTracks[keeperIndex]);
+  keeperIndex++;
+
+  const card = document.getElementById('keeper-card');
+  card.classList.add(keep ? 'anim-keep' : 'anim-skip');
+  setTimeout(renderKeeper, 260);
+}
+
+document.getElementById('keeper-keep-btn').addEventListener('click', () => keeperChoose(true));
+document.getElementById('keeper-skip-btn').addEventListener('click', () => keeperChoose(false));
+document.getElementById('keepers-back-btn').addEventListener('click', resetToSearch);
+
+// Keyboard for keepers
+document.addEventListener('keydown', e => {
+  if (document.getElementById('screen-keepers').classList.contains('active')) {
+    if (e.key === 'ArrowLeft')  keeperChoose(false);
+    if (e.key === 'ArrowRight') keeperChoose(true);
+  }
+});
+
+// Swipe for keepers
+let keeperTouchX = 0;
+document.getElementById('keeper-card').addEventListener('touchstart', e => {
+  keeperTouchX = e.touches[0].clientX;
+}, { passive: true });
+document.getElementById('keeper-card').addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - keeperTouchX;
+  if (Math.abs(dx) > 40) keeperChoose(dx > 0);
+}, { passive: true });
 
 // ── Compare Screen Logic ───────────────────────────────────────────────────
 
@@ -752,16 +968,21 @@ document.getElementById('copy-btn').addEventListener('click', () => {
   });
 });
 
-// Restart
-document.getElementById('restart-btn').addEventListener('click', () => {
-  sorter = null;
+function resetToSearch() {
+  sorter       = null;
   currentAlbum = null;
+  allTracks    = [];
+  keeperIndex  = 0;
+  keptTracks   = [];
   albumGrid.innerHTML = '';
   searchStatus.textContent = '';
   searchInput.value = '';
   document.getElementById('recommended-section').style.display = '';
   show('screen-search');
-});
+}
+
+document.getElementById('restart-btn').addEventListener('click', resetToSearch);
+document.getElementById('compare-reset-btn').addEventListener('click', resetToSearch);
 </script>
 </body>
 </html>
