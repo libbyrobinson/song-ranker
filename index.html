@@ -492,13 +492,13 @@
   </div>
   <div class="rankings" id="rankings-list"></div>
   <div class="results-actions">
-    <button class="btn secondary" id="copy-btn">Copy to clipboard</button>
+    <button class="btn" id="share-btn">Share</button>
     <button class="btn secondary" id="rerank-btn">Re-rank</button>
     <button class="btn secondary" id="restart-btn">Rank another album</button>
   </div>
 </div>
 
-<div class="copied-toast" id="toast">Copied to clipboard!</div>
+<div class="copied-toast" id="toast"></div>
 
 <footer>
   <div class="footer-inner">
@@ -1157,16 +1157,144 @@ function renderResults(ranked, showRerank) {
   show('screen-results');
 }
 
-document.getElementById('copy-btn').addEventListener('click', () => {
-  const lines = Array.from(document.getElementById('rankings-list').querySelectorAll('.rank-item'))
-    .map((el, i) => `${i + 1}. ${el.querySelector('.rank-title').textContent}`);
-  const header = `${currentAlbum.collectionName} – ${currentAlbum.artistName}\n`;
-  navigator.clipboard.writeText(header + lines.join('\n')).then(() => {
-    const toast = document.getElementById('toast');
-    toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 2200);
-  });
+function showToast(msg) {
+  const toast = document.getElementById('toast');
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 2200);
+}
+
+document.getElementById('share-btn').addEventListener('click', () => {
+  const canvas = generateShareCard();
+  canvas.toBlob(async blob => {
+    const safeName = (currentAlbum.collectionName || 'Rankings').replace(/[/\\?%*:|"<>]/g, '-');
+    const file = new File([blob], `${safeName} Rankings.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: 'My Song Rankings' });
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Image saved!');
+  }, 'image/png');
 });
+
+function truncateText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let t = text;
+  while (t.length > 0 && ctx.measureText(t + '…').width > maxWidth) t = t.slice(0, -1);
+  return t + '…';
+}
+
+function generateShareCard() {
+  const medals = ['🥇', '🥈', '🥉'];
+  const items = Array.from(document.getElementById('rankings-list').querySelectorAll('.rank-item'))
+    .map((el, i) => ({ title: el.querySelector('.rank-title').textContent, i }));
+
+  const DPR    = 2;
+  const W      = 560;
+  const PAD    = 36;
+  const ITEM_H = 50;
+  const HEAD_H = 136;
+  const FOOT_H = 56;
+  const H      = HEAD_H + items.length * ITEM_H + FOOT_H;
+
+  const canvas = document.createElement('canvas');
+  canvas.width  = W * DPR;
+  canvas.height = H * DPR;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(DPR, DPR);
+
+  // Background
+  ctx.fillStyle = '#0e0d0b';
+  ctx.fillRect(0, 0, W, H);
+
+  // Accent gradient bar
+  const grad = ctx.createLinearGradient(PAD, 0, PAD + 64, 0);
+  grad.addColorStop(0, '#c4af93');
+  grad.addColorStop(1, 'rgba(196,175,147,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(PAD, 24, 64, 2);
+
+  // Watermark top-right
+  ctx.fillStyle = '#2e2820';
+  ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('SONG RANKER', W - PAD, 38);
+  ctx.textAlign = 'left';
+
+  // Album name
+  ctx.fillStyle = '#ede8df';
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText(truncateText(ctx, currentAlbum.collectionName, W - PAD * 2), PAD, 58);
+
+  // Artist
+  ctx.fillStyle = '#8a806e';
+  ctx.font = '15px system-ui, -apple-system, sans-serif';
+  ctx.fillText(truncateText(ctx, currentAlbum.artistName, W - PAD * 2), PAD, 80);
+
+  // "MY RANKING" label
+  ctx.fillStyle = '#c4af93';
+  ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+  ctx.fillText('MY RANKING', PAD, 110);
+
+  // Divider below header
+  ctx.strokeStyle = 'rgba(255,248,230,0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(PAD, HEAD_H - 8);
+  ctx.lineTo(W - PAD, HEAD_H - 8);
+  ctx.stroke();
+
+  // Track rows
+  items.forEach(({ title, i }) => {
+    const y  = HEAD_H + i * ITEM_H;
+    const cy = y + ITEM_H / 2;
+
+    if (i % 2 === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.025)';
+      ctx.fillRect(0, y, W, ITEM_H);
+    }
+
+    // Rank badge
+    if (i < 3) {
+      ctx.font = '20px serif';
+      ctx.fillText(medals[i], PAD, cy + 7);
+    } else {
+      ctx.fillStyle = '#3a342a';
+      ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+      const label = `#${i + 1}`;
+      ctx.fillText(label, PAD + (28 - ctx.measureText(label).width) / 2, cy + 5);
+    }
+
+    // Track title
+    ctx.fillStyle = i < 3 ? '#ede8df' : '#9a8e7c';
+    ctx.font = `${i < 3 ? '600' : '400'} 14px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(truncateText(ctx, title, W - PAD * 2 - 48), PAD + 48, cy + 5);
+  });
+
+  // Footer divider + url
+  const fy = HEAD_H + items.length * ITEM_H;
+  ctx.strokeStyle = 'rgba(255,248,230,0.06)';
+  ctx.beginPath();
+  ctx.moveTo(PAD, fy + 14);
+  ctx.lineTo(W - PAD, fy + 14);
+  ctx.stroke();
+
+  ctx.fillStyle = '#2e2820';
+  ctx.font = '12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Song Ranker', PAD, fy + 36);
+
+  return canvas;
+}
 
 document.getElementById('rerank-btn').addEventListener('click', () => {
   keeperIndex = 0; keptTracks = []; rankDecisionsBase = []; sorter = null;
