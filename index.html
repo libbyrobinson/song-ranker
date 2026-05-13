@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Song Ranker</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0e0d0b;
+      --surface: #1a1814;
+      --surface2: #242018;
+      --accent: #c4af93;
+      --accent-glow: rgba(196,175,147,0.22);
+      --blue: #8fa68a;
+      --blue-glow: rgba(143,166,138,0.22);
+      --text: #ede8df;
+      --muted: #8a806e;
+      --border: rgba(255,248,230,0.09);
+      --radius: 16px;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+    }
+
+    /* ── Screens ── */
+    .screen { display: none; flex-direction: column; align-items: center; width: 100%; max-width: 700px; }
+    .screen.active { display: flex; }
+
+    /* ── Search screen ── */
+    .hero { text-align: center; margin-bottom: 40px; }
+    .hero h1 { font-size: 2.4rem; font-weight: 800; letter-spacing: -0.5px; }
+    .hero h1 span { color: var(--accent); }
+    .hero p { color: var(--muted); margin-top: 8px; font-size: 1rem; }
+
+    .search-row {
+      display: flex; gap: 10px; width: 100%; max-width: 500px;
+    }
+    .search-row input {
+      flex: 1; padding: 14px 18px; border-radius: var(--radius);
+      background: var(--surface2); border: 1px solid var(--border);
+      color: var(--text); font-size: 1rem; outline: none;
+      transition: border-color 0.2s;
+    }
+    .search-row input:focus { border-color: var(--accent); }
+    .search-row input::placeholder { color: var(--muted); }
+    .btn {
+      padding: 14px 24px; border-radius: var(--radius);
+      background: var(--accent); color: #fff; border: none;
+      font-size: 1rem; font-weight: 600; cursor: pointer;
+      transition: opacity 0.2s, transform 0.1s;
+    }
+    .btn:hover { opacity: 0.9; }
+    .btn:active { transform: scale(0.97); }
+    .btn.secondary {
+      background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    }
+
+    #search-status { color: var(--muted); margin-top: 20px; font-size: 0.9rem; }
+
+    .album-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 16px; width: 100%; margin-top: 28px;
+    }
+    .album-card {
+      border-radius: var(--radius); overflow: hidden; cursor: pointer;
+      background: var(--surface); border: 2px solid transparent;
+      transition: border-color 0.2s, transform 0.15s;
+    }
+    .album-card:hover { border-color: var(--accent); transform: translateY(-3px); }
+    .album-card img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+    .album-card-info { padding: 10px; }
+    .album-card-title { font-size: 0.82rem; font-weight: 600; line-height: 1.3;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .album-card-artist { font-size: 0.75rem; color: var(--muted); margin-top: 3px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .album-card-year { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+
+    /* ── Compare screen ── */
+    .compare-header {
+      width: 100%; text-align: center; margin-bottom: 24px;
+    }
+    .compare-album-name {
+      font-size: 0.9rem; color: var(--muted); margin-bottom: 8px;
+    }
+    .progress-wrap {
+      background: var(--surface2); border-radius: 99px; height: 6px;
+      width: 100%; max-width: 400px; margin: 0 auto 6px;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%; background: linear-gradient(90deg, var(--accent), var(--blue));
+      border-radius: 99px; transition: width 0.4s ease;
+    }
+    .progress-text { font-size: 0.8rem; color: var(--muted); }
+
+    .compare-prompt {
+      font-size: 1.1rem; font-weight: 600; margin-bottom: 28px; text-align: center;
+    }
+
+    .cards-row {
+      display: flex; align-items: stretch; gap: 0; width: 100%;
+      max-width: 600px; position: relative;
+    }
+
+    .song-card {
+      flex: 1; border-radius: var(--radius); overflow: hidden;
+      cursor: pointer; position: relative; min-height: 240px;
+      background: var(--surface); border: 2px solid transparent;
+      transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
+      user-select: none;
+    }
+    .song-card:hover { transform: translateY(-4px); }
+    .song-card.left:hover { box-shadow: -6px 8px 30px var(--accent-glow); border-color: var(--accent); }
+    .song-card.right:hover { box-shadow: 6px 8px 30px var(--blue-glow); border-color: var(--blue); }
+
+    .song-card.choosing-left { animation: chooseLeft 0.35s ease forwards; }
+    .song-card.choosing-right { animation: chooseRight 0.35s ease forwards; }
+    .song-card.losing { animation: loseFade 0.35s ease forwards; }
+
+    @keyframes chooseLeft {
+      to { transform: translateX(-20px) scale(1.04); box-shadow: -10px 0 40px var(--accent-glow); border-color: var(--accent); }
+    }
+    @keyframes chooseRight {
+      to { transform: translateX(20px) scale(1.04); box-shadow: 10px 0 40px var(--blue-glow); border-color: var(--blue); }
+    }
+    @keyframes loseFade {
+      to { opacity: 0.3; transform: scale(0.94); }
+    }
+
+    .card-bg {
+      position: absolute; inset: 0;
+      background-size: cover; background-position: center;
+      filter: blur(1px) brightness(0.3);
+    }
+    .card-content {
+      position: relative; z-index: 1; height: 100%;
+      display: flex; flex-direction: column; justify-content: flex-end;
+      padding: 20px 18px;
+    }
+    .card-label {
+      position: absolute; top: 14px; left: 18px;
+      font-size: 0.75rem; font-weight: 700; letter-spacing: 1px;
+      color: rgba(255,255,255,0.5); text-transform: uppercase;
+    }
+    .card-track-num { font-size: 0.8rem; color: rgba(255,255,255,0.5); margin-bottom: 4px; }
+    .card-title {
+      font-size: 1.1rem; font-weight: 700; line-height: 1.3;
+    }
+    .card-duration { font-size: 0.8rem; color: rgba(255,255,255,0.5); margin-top: 4px; }
+
+    .vs-divider {
+      width: 52px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.85rem; font-weight: 700; color: var(--muted);
+      letter-spacing: 1px;
+    }
+
+    .compare-hint {
+      margin-top: 18px; font-size: 0.82rem; color: var(--muted); text-align: center;
+    }
+    kbd {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 5px; padding: 2px 7px; font-size: 0.78rem;
+    }
+
+    /* ── Results screen ── */
+    .results-header { text-align: center; margin-bottom: 32px; }
+    .results-header h2 { font-size: 2rem; font-weight: 800; }
+    .results-header p { color: var(--muted); margin-top: 6px; }
+
+    .rankings { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+    .rank-item {
+      display: flex; align-items: center; gap: 16px;
+      background: var(--surface); border-radius: var(--radius);
+      padding: 14px 18px; border: 1px solid var(--border);
+      transition: background 0.15s;
+    }
+    .rank-item:hover { background: var(--surface2); }
+    .rank-num {
+      font-size: 1.3rem; font-weight: 800; min-width: 36px; text-align: center;
+    }
+    .rank-num.gold   { color: #ffd700; }
+    .rank-num.silver { color: #c0c0c0; }
+    .rank-num.bronze { color: #cd7f32; }
+    .rank-num.plain  { color: var(--muted); font-size: 1rem; }
+    .rank-art { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
+    .rank-info { flex: 1; }
+    .rank-title { font-weight: 600; font-size: 0.95rem; }
+    .rank-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+
+    .results-actions {
+      display: flex; gap: 12px; margin-top: 28px; flex-wrap: wrap; justify-content: center;
+    }
+
+    .copied-toast {
+      position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 99px; padding: 10px 22px; font-size: 0.88rem;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    .copied-toast.show { opacity: 1; }
+
+    /* ── Misc ── */
+    .loading-spinner {
+      width: 36px; height: 36px; border: 3px solid var(--surface2);
+      border-top-color: var(--accent); border-radius: 50%;
+      animation: spin 0.7s linear infinite; margin: 28px auto;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Recommended albums ── */
+    .recommended {
+      width: 100%; margin-top: 32px;
+    }
+    .recommended-label {
+      font-size: 0.78rem; font-weight: 700; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 12px;
+    }
+    .recommended-pills {
+      display: flex; flex-wrap: wrap; gap: 10px;
+    }
+    .rec-pill {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 99px; padding: 8px 16px 8px 8px;
+      cursor: pointer; transition: border-color 0.2s, transform 0.15s, background 0.15s;
+      font-size: 0.85rem;
+    }
+    .rec-pill:hover { border-color: var(--accent); background: var(--surface2); transform: translateY(-2px); }
+    .rec-pill img {
+      width: 32px; height: 32px; border-radius: 6px; object-fit: cover; flex-shrink: 0;
+    }
+    .rec-pill-img-placeholder {
+      width: 32px; height: 32px; border-radius: 6px; background: var(--surface2);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem; flex-shrink: 0;
+    }
+    .rec-pill-text { display: flex; flex-direction: column; }
+    .rec-pill-title { font-weight: 600; color: var(--text); line-height: 1.2; }
+    .rec-pill-artist { font-size: 0.75rem; color: var(--muted); }
+    .rec-pill.loading { opacity: 0.6; pointer-events: none; }
+
+    /* ── Footer ── */
+    footer {
+      margin-top: auto; padding-top: 48px; padding-bottom: 24px;
+      text-align: center; color: var(--muted); font-size: 0.82rem;
+      width: 100%;
+    }
+    footer a {
+      color: var(--muted); text-decoration: none;
+      transition: color 0.2s;
+    }
+    footer a:hover { color: var(--text); }
+    .footer-inner {
+      display: inline-flex; align-items: center; gap: 14px;
+      border-top: 1px solid var(--border); padding-top: 20px;
+    }
+    .footer-name { font-weight: 600; }
+    .footer-sep { color: var(--border); }
+    .footer-link {
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .footer-link svg { width: 16px; height: 16px; fill: currentColor; flex-shrink: 0; }
+
+    @media (max-width: 480px) {
+      .hero h1 { font-size: 1.8rem; }
+      .card-title { font-size: 0.95rem; }
+      .song-card { min-height: 180px; }
+      .album-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+      .footer-inner { flex-direction: column; gap: 10px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Search Screen ── -->
+<div id="screen-search" class="screen active">
+  <div class="hero">
+    <h1>Song <span>Ranker</span></h1>
+    <p>Pick an album · rank every track · find your favourite</p>
+  </div>
+  <div class="search-row">
+    <input id="search-input" type="text" placeholder="Search for an album…" autocomplete="off" />
+    <button class="btn" id="search-btn">Search</button>
+  </div>
+  <div id="search-status"></div>
+  <div class="recommended" id="recommended-section">
+    <div class="recommended-label">Try one of my favourites</div>
+    <div class="recommended-pills" id="recommended-pills"></div>
+  </div>
+  <div id="album-grid" class="album-grid"></div>
+</div>
+
+<!-- ── Compare Screen ── -->
+<div id="screen-compare" class="screen">
+  <div class="compare-header">
+    <div class="compare-album-name" id="compare-album-name"></div>
+    <div class="progress-wrap">
+      <div class="progress-bar" id="progress-bar" style="width:0%"></div>
+    </div>
+    <div class="progress-text" id="progress-text">0 / ~0 comparisons</div>
+  </div>
+  <div class="compare-prompt">Which song do you prefer?</div>
+  <div class="cards-row">
+    <div class="song-card left" id="card-a">
+      <div class="card-bg" id="bg-a"></div>
+      <div class="card-content">
+        <div class="card-label">A</div>
+        <div class="card-track-num" id="track-num-a"></div>
+        <div class="card-title" id="title-a"></div>
+        <div class="card-duration" id="dur-a"></div>
+      </div>
+    </div>
+    <div class="vs-divider">VS</div>
+    <div class="song-card right" id="card-b">
+      <div class="card-bg" id="bg-b"></div>
+      <div class="card-content">
+        <div class="card-label">B</div>
+        <div class="card-track-num" id="track-num-b"></div>
+        <div class="card-title" id="title-b"></div>
+        <div class="card-duration" id="dur-b"></div>
+      </div>
+    </div>
+  </div>
+  <p class="compare-hint">Click your favourite &nbsp;·&nbsp; <kbd>←</kbd> <kbd>→</kbd> arrow keys &nbsp;·&nbsp; swipe on mobile</p>
+</div>
+
+<!-- ── Results Screen ── -->
+<div id="screen-results" class="screen">
+  <div class="results-header">
+    <h2>Your Rankings</h2>
+    <p id="results-album-name"></p>
+  </div>
+  <div class="rankings" id="rankings-list"></div>
+  <div class="results-actions">
+    <button class="btn secondary" id="copy-btn">Copy to clipboard</button>
+    <button class="btn secondary" id="restart-btn">Rank another album</button>
+  </div>
+</div>
+
+<div class="copied-toast" id="toast">Copied to clipboard!</div>
+
+<footer>
+  <div class="footer-inner">
+    <span class="footer-name">Libby Robinson</span>
+    <span class="footer-sep">·</span>
+    <a class="footer-link" href="https://github.com/libbyrobinson/" target="_blank" rel="noopener">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.92.359.31.678.921.678 1.856 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+      GitHub
+    </a>
+    <span class="footer-sep">·</span>
+    <a class="footer-link" href="https://www.linkedin.com/in/libbyrobinson/" target="_blank" rel="noopener">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+      LinkedIn
+    </a>
+  </div>
+</footer>
+
+<script>
+// ── Utilities ──────────────────────────────────────────────────────────────
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+function fmtDuration(ms) {
+  if (!ms) return '';
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function estimateComparisons(n) {
+  if (n <= 1) return 0;
+  return Math.ceil(n * Math.log2(n)) - n + 1;
+}
+
+// ── iTunes API ─────────────────────────────────────────────────────────────
+
+async function searchAlbums(query) {
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&media=music&limit=24&country=US`;
+  const res = await fetch(url);
+  const data = await res.json();
+  // Deduplicate by collectionId
+  const seen = new Set();
+  return data.results.filter(a => {
+    if (seen.has(a.collectionId)) return false;
+    seen.add(a.collectionId);
+    return true;
+  });
+}
+
+async function getAlbumTracks(collectionId) {
+  const url = `https://itunes.apple.com/lookup?id=${collectionId}&entity=song`;
+  const res = await fetch(url);
+  const data = await res.json();
+  return data.results
+    .filter(r => r.wrapperType === 'track' && r.kind === 'song')
+    .sort((a, b) => (a.discNumber - b.discNumber) || (a.trackNumber - b.trackNumber));
+}
+
+// ── Interactive Merge Sort ─────────────────────────────────────────────────
+
+let sorter = null;
+
+class InteractiveMergeSort {
+  constructor(items) {
+    this.items = items;
+    this.comparisonsDone = 0;
+    this._resolver = null;
+    this._promise = this._sort([...items]).then(sorted => { this.sorted = sorted; });
+  }
+
+  async _sort(arr) {
+    if (arr.length <= 1) return arr;
+    const mid = Math.floor(arr.length / 2);
+    const left = await this._sort(arr.slice(0, mid));
+    const right = await this._sort(arr.slice(mid));
+    return this._merge(left, right);
+  }
+
+  async _merge(left, right) {
+    const result = [];
+    let i = 0, j = 0;
+    while (i < left.length && j < right.length) {
+      const winner = await this._askUser(left[i], right[j]);
+      this.comparisonsDone++;
+      if (winner === 'a') result.push(left[i++]);
+      else               result.push(right[j++]);
+    }
+    return result.concat(left.slice(i)).concat(right.slice(j));
+  }
+
+  _askUser(a, b) {
+    this.current = { a, b };
+    return new Promise(resolve => { this._resolver = resolve; });
+  }
+
+  choose(side) {  // 'a' or 'b'
+    if (this._resolver) {
+      const resolve = this._resolver;
+      this._resolver = null;
+      this.current = null;
+      resolve(side);
+    }
+  }
+
+  isDone() { return this.sorted !== undefined; }
+}
+
+// ── Recommended Albums ─────────────────────────────────────────────────────
+
+const RECOMMENDED = [
+  { artist: 'Noah Kahan',   album: 'The Great Divide', emoji: '🌲' },
+  { artist: 'Noah Kahan',   album: 'Stick Season',     emoji: '🍂' },
+  { artist: 'Taylor Swift', album: 'folklore',         emoji: '🌫️' },
+  { artist: 'Taylor Swift', album: 'evermore',         emoji: '🍁' },
+  { artist: 'boygenius',    album: 'the record',       emoji: '🎸' },
+];
+
+function normalize(s) {
+  return (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+}
+
+function albumMatchScore(result, artist, album) {
+  const ra = normalize(result.artistName);
+  const rb = normalize(result.collectionName);
+  const ta = normalize(artist);
+  const tb = normalize(album);
+  let score = 0;
+  if (ra === ta || ra.includes(ta) || ta.includes(ra)) score += 2;
+  if (rb === tb || rb.includes(tb) || tb.includes(rb)) score += 2;
+  return score;
+}
+
+async function loadRecommended() {
+  const container = document.getElementById('recommended-pills');
+  RECOMMENDED.forEach((rec, idx) => {
+    const pill = document.createElement('div');
+    pill.className = 'rec-pill';
+    pill.id = `rec-pill-${idx}`;
+    pill.innerHTML = `
+      <div class="rec-pill-img-placeholder">${rec.emoji}</div>
+      <div class="rec-pill-text">
+        <span class="rec-pill-title">${escHtml(rec.album)}</span>
+        <span class="rec-pill-artist">${escHtml(rec.artist)}</span>
+      </div>`;
+    pill.addEventListener('click', () => pickRecommended(rec, idx));
+    container.appendChild(pill);
+  });
+
+  // Fetch artwork for each pill in the background
+  RECOMMENDED.forEach(async (rec, idx) => {
+    try {
+      const results = await searchAlbums(`${rec.artist} ${rec.album}`);
+      const best = results
+        .map(r => ({ r, score: albumMatchScore(r, rec.artist, rec.album) }))
+        .sort((a, b) => b.score - a.score)[0];
+      if (best && best.score >= 2 && best.r.artworkUrl100) {
+        const pill = document.getElementById(`rec-pill-${idx}`);
+        if (!pill) return;
+        const placeholder = pill.querySelector('.rec-pill-img-placeholder');
+        const img = document.createElement('img');
+        img.src = best.r.artworkUrl100;
+        img.alt = '';
+        placeholder.replaceWith(img);
+        pill._cachedAlbum = best.r;
+      }
+    } catch (_) { /* artwork fetch failure is non-fatal */ }
+  });
+}
+
+async function pickRecommended(rec, idx) {
+  const pill = document.getElementById(`rec-pill-${idx}`);
+  if (pill) pill.classList.add('loading');
+
+  // Use cached album if artwork already loaded it, otherwise search now
+  let album = pill && pill._cachedAlbum;
+  if (!album) {
+    try {
+      const results = await searchAlbums(`${rec.artist} ${rec.album}`);
+      const best = results
+        .map(r => ({ r, score: albumMatchScore(r, rec.artist, rec.album) }))
+        .sort((a, b) => b.score - a.score)[0];
+      album = best && best.score >= 2 ? best.r : results[0];
+    } catch (e) {
+      if (pill) pill.classList.remove('loading');
+      searchStatus.textContent = 'Failed to load album. Try searching manually.';
+      return;
+    }
+  }
+
+  if (!album) {
+    if (pill) pill.classList.remove('loading');
+    searchStatus.textContent = `Couldn't find "${rec.album}" on iTunes. Try searching manually.`;
+    return;
+  }
+
+  document.getElementById('recommended-section').style.display = 'none';
+  await selectAlbum(album);
+}
+
+// ── Search Screen Logic ────────────────────────────────────────────────────
+
+const searchInput = document.getElementById('search-input');
+const searchBtn   = document.getElementById('search-btn');
+const searchStatus = document.getElementById('search-status');
+const albumGrid   = document.getElementById('album-grid');
+
+async function doSearch() {
+  const q = searchInput.value.trim();
+  if (!q) return;
+  albumGrid.innerHTML = '<div class="loading-spinner"></div>';
+  searchStatus.textContent = '';
+  try {
+    const albums = await searchAlbums(q);
+    albumGrid.innerHTML = '';
+    if (!albums.length) {
+      searchStatus.textContent = 'No albums found. Try a different search.';
+      return;
+    }
+    albums.forEach(album => {
+      const card = document.createElement('div');
+      card.className = 'album-card';
+      const year = album.releaseDate ? new Date(album.releaseDate).getFullYear() : '';
+      const art = (album.artworkUrl100 || '').replace('100x100', '300x300');
+      card.innerHTML = `
+        <img src="${art}" alt="" loading="lazy" />
+        <div class="album-card-info">
+          <div class="album-card-title">${escHtml(album.collectionName)}</div>
+          <div class="album-card-artist">${escHtml(album.artistName)}</div>
+          <div class="album-card-year">${year}</div>
+        </div>`;
+      card.addEventListener('click', () => selectAlbum(album));
+      albumGrid.appendChild(card);
+    });
+  } catch (e) {
+    searchStatus.textContent = 'Search failed. Check your connection and try again.';
+    albumGrid.innerHTML = '';
+  }
+}
+
+searchBtn.addEventListener('click', doSearch);
+searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+
+loadRecommended();
+
+function escHtml(s) {
+  return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ── Album Selected → Load Tracks → Start Sort ─────────────────────────────
+
+let currentAlbum = null;
+let albumArtUrl  = '';
+let totalEstimate = 0;
+
+async function selectAlbum(album) {
+  searchStatus.innerHTML = '<div class="loading-spinner"></div>';
+  albumGrid.innerHTML = '';
+  try {
+    const tracks = await getAlbumTracks(album.collectionId);
+    if (tracks.length < 2) {
+      searchStatus.textContent = 'This album doesn\'t have enough tracks.';
+      return;
+    }
+    currentAlbum = album;
+    albumArtUrl  = (album.artworkUrl100 || '').replace('100x100bb', '600x600bb').replace('100x100', '600x600');
+    startRanking(tracks);
+  } catch (e) {
+    searchStatus.textContent = 'Failed to load tracks. Try again.';
+  }
+}
+
+// ── Compare Screen Logic ───────────────────────────────────────────────────
+
+function startRanking(tracks) {
+  totalEstimate = estimateComparisons(tracks.length);
+  sorter = new InteractiveMergeSort(tracks);
+
+  document.getElementById('compare-album-name').textContent =
+    `${currentAlbum.collectionName} · ${currentAlbum.artistName}`;
+
+  show('screen-compare');
+  renderNextComparison();
+
+  // Advance the sort after a brief tick (so the first comparison becomes available)
+}
+
+function renderNextComparison() {
+  // Give the async sort a moment to surface the first comparison
+  requestAnimationFrame(() => {
+    if (sorter.isDone()) {
+      showResults(sorter.sorted);
+      return;
+    }
+    if (!sorter.current) {
+      // Comparison not yet ready — poll briefly
+      setTimeout(renderNextComparison, 10);
+      return;
+    }
+
+    const { a, b } = sorter.current;
+    const pct = Math.min(100, Math.round((sorter.comparisonsDone / Math.max(totalEstimate, 1)) * 100));
+
+    document.getElementById('progress-bar').style.width = pct + '%';
+    document.getElementById('progress-text').textContent =
+      `${sorter.comparisonsDone} / ~${totalEstimate} comparisons`;
+
+    populateCard('a', a);
+    populateCard('b', b);
+
+    // Reset animation classes
+    document.getElementById('card-a').className = 'song-card left';
+    document.getElementById('card-b').className = 'song-card right';
+  });
+}
+
+function populateCard(side, track) {
+  const art = (track.artworkUrl100 || albumArtUrl || '').replace('100x100bb','600x600bb').replace('100x100','300x300');
+  document.getElementById(`bg-${side}`).style.backgroundImage = art ? `url(${art})` : '';
+  document.getElementById(`track-num-${side}`).textContent =
+    track.trackNumber ? `Track ${track.trackNumber}` : '';
+  document.getElementById(`title-${side}`).textContent = track.trackName || track.trackCensoredName || '';
+  document.getElementById(`dur-${side}`).textContent = fmtDuration(track.trackTimeMillis);
+}
+
+function choose(side) {
+  if (!sorter || sorter.isDone() || !sorter.current) return;
+
+  const winner = document.getElementById(side === 'a' ? 'card-a' : 'card-b');
+  const loser  = document.getElementById(side === 'a' ? 'card-b' : 'card-a');
+  const winAnim = side === 'a' ? 'choosing-left' : 'choosing-right';
+
+  winner.classList.add(winAnim);
+  loser.classList.add('losing');
+
+  sorter.choose(side);
+
+  setTimeout(() => {
+    if (sorter.isDone()) {
+      showResults(sorter.sorted);
+    } else {
+      renderNextComparison();
+    }
+  }, 320);
+}
+
+// Click handlers
+document.getElementById('card-a').addEventListener('click', () => choose('a'));
+document.getElementById('card-b').addEventListener('click', () => choose('b'));
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  if (document.getElementById('screen-compare').classList.contains('active')) {
+    if (e.key === 'ArrowLeft')  choose('a');
+    if (e.key === 'ArrowRight') choose('b');
+  }
+});
+
+// Touch / swipe
+let touchStartX = 0;
+const cardsRow = document.querySelector('.cards-row');
+cardsRow.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; }, { passive: true });
+cardsRow.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (Math.abs(dx) > 40) choose(dx > 0 ? 'a' : 'b');
+}, { passive: true });
+
+// ── Results Screen ─────────────────────────────────────────────────────────
+
+function showResults(ranked) {
+  document.getElementById('results-album-name').textContent =
+    `${currentAlbum.collectionName} · ${currentAlbum.artistName}`;
+
+  const list = document.getElementById('rankings-list');
+  list.innerHTML = '';
+
+  const medals = ['🥇', '🥈', '🥉'];
+  const art = (currentAlbum.artworkUrl100 || '').replace('100x100bb','100x100bb');
+
+  ranked.forEach((track, i) => {
+    const n = i + 1;
+    const medalClass = n === 1 ? 'gold' : n === 2 ? 'silver' : n === 3 ? 'bronze' : 'plain';
+    const rankDisplay = n <= 3 ? medals[i] : `#${n}`;
+    const trackArt = (track.artworkUrl100 || art || '').replace('100x100bb','100x100bb');
+    const item = document.createElement('div');
+    item.className = 'rank-item';
+    item.innerHTML = `
+      <div class="rank-num ${medalClass}">${rankDisplay}</div>
+      ${trackArt ? `<img class="rank-art" src="${trackArt}" alt="" />` : ''}
+      <div class="rank-info">
+        <div class="rank-title">${escHtml(track.trackName || track.trackCensoredName || '')}</div>
+        <div class="rank-sub">Track ${track.trackNumber || '?'} · ${fmtDuration(track.trackTimeMillis)}</div>
+      </div>`;
+    list.appendChild(item);
+  });
+
+  show('screen-results');
+}
+
+// Copy to clipboard
+document.getElementById('copy-btn').addEventListener('click', () => {
+  const list = document.getElementById('rankings-list');
+  const lines = Array.from(list.querySelectorAll('.rank-item')).map((el, i) => {
+    const title = el.querySelector('.rank-title').textContent;
+    return `${i + 1}. ${title}`;
+  });
+  const header = `${currentAlbum.collectionName} – ${currentAlbum.artistName}\n`;
+  navigator.clipboard.writeText(header + lines.join('\n')).then(() => {
+    const toast = document.getElementById('toast');
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2200);
+  });
+});
+
+// Restart
+document.getElementById('restart-btn').addEventListener('click', () => {
+  sorter = null;
+  currentAlbum = null;
+  albumGrid.innerHTML = '';
+  searchStatus.textContent = '';
+  searchInput.value = '';
+  document.getElementById('recommended-section').style.display = '';
+  show('screen-search');
+});
+</script>
+</body>
+</html>
